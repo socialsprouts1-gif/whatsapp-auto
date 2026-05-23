@@ -1,0 +1,525 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USERS & AUTH
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  password      String?
+  avatar        String?
+  role          UserRole  @default(CLIENT)
+  googleId      String?   @unique
+  isVerified    Boolean   @default(false)
+  isActive      Boolean   @default(true)
+  lastLoginAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  business      Business?
+  sessions      Session[]
+  teamMembers   TeamMember[]
+
+  @@index([email])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([userId])
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  CLIENT
+  AGENT
+}
+
+// ============================================
+// BUSINESS
+// ============================================
+
+model Business {
+  id              String          @id @default(cuid())
+  userId          String          @unique
+  name            String
+  description     String?
+  website         String?
+  industry        String?
+  logo            String?
+  timezone        String          @default("Asia/Kolkata")
+  language        String          @default("en")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user            User            @relation(fields: [userId], references: [id])
+  subscription    Subscription?
+  whatsappAccounts WhatsAppAccount[]
+  contacts        Contact[]
+  leads           Lead[]
+  campaigns       Campaign[]
+  conversations   Conversation[]
+  appointments    Appointment[]
+  aiSettings      AISettings?
+  teamMembers     TeamMember[]
+  analytics       Analytics[]
+  automations     AutomationFlow[]
+}
+
+// ============================================
+// SUBSCRIPTION & PAYMENTS
+// ============================================
+
+model Plan {
+  id            String    @id @default(cuid())
+  name          String    @unique
+  slug          String    @unique
+  description   String?
+  price         Int
+  currency      String    @default("INR")
+  interval      String    @default("month")
+  maxNumbers    Int       @default(1)
+  maxConversations Int    @default(1000)
+  maxAgents     Int       @default(1)
+  features      Json
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id              String              @id @default(cuid())
+  businessId      String              @unique
+  planId          String
+  status          SubscriptionStatus  @default(TRIAL)
+  stripeCustomerId String?
+  stripeSubId     String?
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  trialEndsAt     DateTime?
+  cancelAtPeriodEnd Boolean          @default(false)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  business  Business  @relation(fields: [businessId], references: [id])
+  plan      Plan      @relation(fields: [planId], references: [id])
+  payments  Payment[]
+}
+
+model Payment {
+  id              String          @id @default(cuid())
+  subscriptionId  String
+  stripePaymentId String?         @unique
+  amount          Int
+  currency        String          @default("INR")
+  status          PaymentStatus   @default(PENDING)
+  invoiceUrl      String?
+  paidAt          DateTime?
+  createdAt       DateTime        @default(now())
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  SUSPENDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+// ============================================
+// WHATSAPP
+// ============================================
+
+model WhatsAppAccount {
+  id              String    @id @default(cuid())
+  businessId      String
+  phoneNumber     String
+  phoneNumberId   String    @unique
+  accessToken     String
+  displayName     String?
+  status          WAStatus  @default(CONNECTED)
+  webhookVerified Boolean   @default(false)
+  messagesSent    Int       @default(0)
+  messagesReceived Int      @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  business      Business       @relation(fields: [businessId], references: [id])
+  conversations Conversation[]
+  campaigns     Campaign[]
+
+  @@index([businessId])
+}
+
+enum WAStatus {
+  CONNECTED
+  DISCONNECTED
+  SUSPENDED
+  PENDING
+}
+
+// ============================================
+// CONTACTS & LEADS
+// ============================================
+
+model Contact {
+  id          String    @id @default(cuid())
+  businessId  String
+  name        String
+  phone       String
+  email       String?
+  avatar      String?
+  tags        String[]
+  notes       String?
+  source      String?
+  isBlocked   Boolean   @default(false)
+  isOptedOut  Boolean   @default(false)
+  customFields Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  business      Business       @relation(fields: [businessId], references: [id])
+  conversations Conversation[]
+  leads         Lead[]
+  appointments  Appointment[]
+
+  @@unique([businessId, phone])
+  @@index([businessId])
+}
+
+model Lead {
+  id           String      @id @default(cuid())
+  businessId   String
+  contactId    String
+  title        String?
+  stage        LeadStage   @default(NEW)
+  value        Float?
+  priority     LeadPriority @default(MEDIUM)
+  tags         String[]
+  notes        String?
+  assignedToId String?
+  closedAt     DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  business    Business    @relation(fields: [businessId], references: [id])
+  contact     Contact     @relation(fields: [contactId], references: [id])
+  assignedTo  TeamMember? @relation(fields: [assignedToId], references: [id])
+
+  @@index([businessId])
+  @@index([stage])
+}
+
+enum LeadStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+}
+
+enum LeadPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// ============================================
+// CONVERSATIONS & MESSAGES
+// ============================================
+
+model Conversation {
+  id              String              @id @default(cuid())
+  businessId      String
+  contactId       String
+  whatsappAccountId String
+  status          ConversationStatus  @default(ACTIVE)
+  assignedToId    String?
+  aiEnabled       Boolean             @default(true)
+  lastMessageAt   DateTime?
+  unreadCount     Int                 @default(0)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  business        Business        @relation(fields: [businessId], references: [id])
+  contact         Contact         @relation(fields: [contactId], references: [id])
+  whatsappAccount WhatsAppAccount @relation(fields: [whatsappAccountId], references: [id])
+  assignedTo      TeamMember?     @relation(fields: [assignedToId], references: [id])
+  messages        Message[]
+
+  @@index([businessId])
+  @@index([contactId])
+}
+
+model Message {
+  id              String          @id @default(cuid())
+  conversationId  String
+  whatsappMsgId   String?         @unique
+  from            MessageFrom
+  content         String
+  type            MessageType     @default(TEXT)
+  mediaUrl        String?
+  status          MessageStatus   @default(SENT)
+  isAI            Boolean         @default(false)
+  sentiment       String?
+  aiConfidence    Float?
+  metadata        Json?
+  sentAt          DateTime?
+  deliveredAt     DateTime?
+  readAt          DateTime?
+  createdAt       DateTime        @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+}
+
+enum ConversationStatus {
+  ACTIVE
+  RESOLVED
+  ARCHIVED
+  SPAM
+}
+
+enum MessageFrom {
+  CONTACT
+  AGENT
+  AI
+  SYSTEM
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  AUDIO
+  VIDEO
+  DOCUMENT
+  LOCATION
+  INTERACTIVE
+  TEMPLATE
+  STICKER
+}
+
+enum MessageStatus {
+  PENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+// ============================================
+// CAMPAIGNS & BROADCASTS
+// ============================================
+
+model Campaign {
+  id                String          @id @default(cuid())
+  businessId        String
+  whatsappAccountId String?
+  name              String
+  description       String?
+  type              CampaignType    @default(BROADCAST)
+  status            CampaignStatus  @default(DRAFT)
+  message           String
+  mediaUrl          String?
+  scheduledAt       DateTime?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  totalContacts     Int             @default(0)
+  sent              Int             @default(0)
+  delivered         Int             @default(0)
+  read              Int             @default(0)
+  replied           Int             @default(0)
+  failed            Int             @default(0)
+  tags              String[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  business        Business         @relation(fields: [businessId], references: [id])
+  whatsappAccount WhatsAppAccount? @relation(fields: [whatsappAccountId], references: [id])
+
+  @@index([businessId])
+}
+
+enum CampaignType {
+  BROADCAST
+  DRIP
+  FOLLOW_UP
+  REMINDER
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+// ============================================
+// APPOINTMENTS
+// ============================================
+
+model Appointment {
+  id          String              @id @default(cuid())
+  businessId  String
+  contactId   String
+  title       String
+  type        String
+  notes       String?
+  startTime   DateTime
+  endTime     DateTime
+  duration    Int
+  status      AppointmentStatus   @default(PENDING)
+  platform    String?
+  meetingLink String?
+  reminderSent Boolean            @default(false)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  contact  Contact  @relation(fields: [contactId], references: [id])
+
+  @@index([businessId])
+  @@index([startTime])
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+// ============================================
+// AUTOMATION
+// ============================================
+
+model AutomationFlow {
+  id          String          @id @default(cuid())
+  businessId  String
+  name        String
+  description String?
+  trigger     String
+  status      AutomationStatus @default(ACTIVE)
+  steps       Json
+  runs        Int             @default(0)
+  successRate Float           @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@index([businessId])
+}
+
+enum AutomationStatus {
+  ACTIVE
+  PAUSED
+  DRAFT
+}
+
+// ============================================
+// AI SETTINGS
+// ============================================
+
+model AISettings {
+  id              String    @id @default(cuid())
+  businessId      String    @unique
+  model           String    @default("gpt-4")
+  systemPrompt    String?
+  temperature     Float     @default(0.7)
+  maxTokens       Int       @default(500)
+  enabled         Boolean   @default(true)
+  escalationEnabled Boolean @default(true)
+  knowledgeBase   Json?
+  faqs            Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+}
+
+// ============================================
+// TEAM
+// ============================================
+
+model TeamMember {
+  id         String    @id @default(cuid())
+  businessId String
+  userId     String
+  role       TeamRole  @default(AGENT)
+  isActive   Boolean   @default(true)
+  joinedAt   DateTime  @default(now())
+
+  business      Business       @relation(fields: [businessId], references: [id])
+  user          User           @relation(fields: [userId], references: [id])
+  leads         Lead[]
+  conversations Conversation[]
+
+  @@unique([businessId, userId])
+}
+
+enum TeamRole {
+  OWNER
+  MANAGER
+  AGENT
+  VIEWER
+}
+
+// ============================================
+// ANALYTICS
+// ============================================
+
+model Analytics {
+  id              String    @id @default(cuid())
+  businessId      String
+  date            DateTime
+  messagesSent    Int       @default(0)
+  messagesReceived Int      @default(0)
+  aiMessages      Int       @default(0)
+  humanMessages   Int       @default(0)
+  newLeads        Int       @default(0)
+  conversions     Int       @default(0)
+  avgResponseTime Float?
+  aiAccuracy      Float?
+  revenue         Float?
+  createdAt       DateTime  @default(now())
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@unique([businessId, date])
+  @@index([businessId, date])
+}
